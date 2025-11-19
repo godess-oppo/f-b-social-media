@@ -1,0 +1,10 @@
+{
+  "openai": "your_openai_api_key_here",
+  "stability_ai": "your_stability_ai_key_here",
+  "instagram_username": "your_instagram_username",
+  "instagram_password": "your_instagram_password",
+  "tiktok_username": "your_tiktok_username", 
+  "tiktok_password": "your_tiktok_password",
+  "youtube_client_id": "your_youtube_client_id",
+  "youtube_client_secret": "your_youtube_client_secret"
+}

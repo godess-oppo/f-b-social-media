@@ -1,0 +1,111 @@
+yaml
+version: '3.8'
+
+services:
+  # PostgreSQL Database with TimescaleDB extension for time-series data
+  postgres:
+    image: timescale/timescaledb-ha:pg14-latest
+    container_name: chimera-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chimera
+      POSTGRES_USER: chimera_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD} # From .env file
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./config/postgresql.conf:/etc/postgresql/postgresql.conf
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    networks:
+      - chimera-network
+
+  # Redis for caching and message brokering
+  redis:
+    image: redis:7-alpine
+    container_name: chimera-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - chimera-network
+
+  # Core API Service (Python/FastAPI)
+  api:
+    build: ./services/api
+    container_name: chimera-api
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      - DATABASE_URL=postgresql://chimera_user:${DB_PASSWORD}@postgres:5432/chimera
+      - REDIS_URL=redis://redis:6379/0
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - STABILITY_API_KEY=${STABILITY_API_KEY}
+    volumes:
+      - ./data:/app/data # For any persistent data
+    ports:
+      - "8000:8000" # Expose API internally (reverse proxied by Nginx)
+    networks:
+      - chimera-network
+
+  # Scheduler Service (Celery Beat)
+  scheduler:
+    build: ./services/scheduler
+    container_name: chimera-scheduler
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - api
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - API_URL=http://api:8000
+    volumes:
+      - ./data:/app/data
+    networks:
+      - chimera-network
+
+  # Worker Service (Celery Worker for async tasks)
+  worker:
+    build: ./services/worker
+    container_name: chimera-worker
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - api
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - API_URL=http://api:8000
+    volumes:
+      - ./data:/app/data
+    networks:
+      - chimera-network
+    # Scale this service out as needed
+    # command: celery -A worker worker --loglevel=info --concurrency=4
+
+  # Nginx Reverse Proxy & Load Balancer
+  nginx:
+    image: nginx:alpine
+    container_name: chimera-nginx
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx.conf:/etc/nginx/nginx.conf
+      - ./data/certbot/conf:/etc/letsencrypt
+      - ./data/certbot/www:/var/www/certbot
+    networks:
+      - chimera-network
+
+# Define volumes for persistent data
+volumes:
+  postgres_data:
+  redis_data:
+
+# Define a custom network for all services to communicate
+networks:
+  chimera-network:
+    driver: bridge
